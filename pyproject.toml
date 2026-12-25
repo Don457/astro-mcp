@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "astro-mcp"
-version = "0.2.0"
-description = "Astronomy data tools for AI agents: Gaia cone search, SIMBAD lookup, catalog cross-matching and Galactic orbit actions via MCP"
+version = "0.3.0"
+description = "Astronomy data tools for AI agents: Gaia and VizieR cone search, SIMBAD lookup, catalog cross-matching, coordinate conversion and Galactic orbit actions via MCP"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [{ name = "Don457" }]
-keywords = ["astronomy", "gaia", "simbad", "mcp", "model-context-protocol", "astropy"]
+keywords = ["astronomy", "gaia", "simbad", "vizier", "mcp", "model-context-protocol", "astropy"]
 classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",

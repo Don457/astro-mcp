@@ -220,3 +220,112 @@ def test_redshift_distance_validation():
                    {"redshift": 1, "omega_lambda": -0.5}):
         with pytest.raises(ValueError):
             core.redshift_distance(**kwargs)
+
+
+# --------------------------------------------------------------- VizieR
+def test_vizier_adql_basic():
+    adql = core.build_vizier_cone_adql("II/246/out", 10.68, 41.27, 0.25)
+    assert 'FROM "II/246/out"' in adql
+    assert "POINT('ICRS', RAJ2000, DEJ2000)" in adql
+    assert "CIRCLE('ICRS', 10.68000000, 41.27000000, 0.25000000)" in adql
+    assert "TOP 100" in adql
+
+
+def test_vizier_adql_custom_columns_and_clamp():
+    adql = core.build_vizier_cone_adql("I/355/gaiadr3", 0, 0, 1.0,
+                                       limit=99999, ra_column="RA_ICRS",
+                                       dec_column="DE_ICRS")
+    assert "TOP 5000" in adql
+    assert "RA_ICRS" in adql and "DE_ICRS" in adql
+
+
+@pytest.mark.parametrize("catalog", ["", "II/246/out; DROP TABLE x",
+                                     'a"b', "has space", "../etc"])
+def test_vizier_adql_bad_catalog(catalog):
+    with pytest.raises(ValueError):
+        core.build_vizier_cone_adql(catalog, 0, 0, 1.0)
+
+
+def test_vizier_adql_bad_column_and_position():
+    with pytest.raises(ValueError):
+        core.build_vizier_cone_adql("II/246/out", 0, 0, 1.0,
+                                    ra_column="RA); DROP")
+    with pytest.raises(ValueError):
+        core.build_vizier_cone_adql("II/246/out", 360, 0, 1.0)
+    with pytest.raises(ValueError):
+        core.build_vizier_cone_adql("II/246/out", 0, 0, 6.0)
+
+
+VIZIER_CSV = (
+    "RAJ2000,DEJ2000,Jmag,Name\n"
+    "10.6801,41.2701,14.2,src1\n"
+    "10.6900,41.2800,,src2\n"
+)
+
+
+def test_vizier_search_mocked(monkeypatch):
+    seen = {}
+
+    def fake_fetch(url, params, timeout=60.0):
+        seen["url"], seen["params"] = url, params
+        import csv, io
+        return list(csv.DictReader(io.StringIO(VIZIER_CSV)))
+
+    monkeypatch.setattr(core, "_fetch_csv", fake_fetch)
+    out = core.vizier_catalog_search("II/246/out", 10.68, 41.27,
+                                     radius_arcmin=15, limit=10)
+    assert seen["url"] == core.VIZIER_TAP_SYNC
+    assert out["catalog"] == "II/246/out" and out["count"] == 2
+    assert out["rows"][0]["Jmag"] == pytest.approx(14.2)
+    assert out["rows"][0]["Name"] == "src1"
+    assert out["rows"][1]["Jmag"] is None
+
+
+# ----------------------------------------------------------- coordinates
+def test_coord_galactic_centre_and_pole():
+    gc = core.coordinate_convert(266.405, -28.936)
+    assert gc["lon_deg"] == pytest.approx(0.0, abs=0.01)
+    assert gc["lat_deg"] == pytest.approx(0.0, abs=0.01)
+    ngp = core.coordinate_convert(192.859508, 27.128336)
+    assert ngp["lat_deg"] == pytest.approx(90.0, abs=0.01)
+
+
+def test_coord_galactic_to_equatorial_sexagesimal():
+    out = core.coordinate_convert(0.0, 0.0, "galactic", "equatorial")
+    assert out["lon_deg"] == pytest.approx(266.405, abs=0.01)
+    assert out["lat_deg"] == pytest.approx(-28.936, abs=0.01)
+    assert out["ra_hms"].startswith("17h45m")
+    assert out["dec_dms"].startswith("-28d56m")
+
+
+def test_coord_ecliptic_reference_points():
+    vernal = core.coordinate_convert(0.0, 0.0, "equatorial", "ecliptic")
+    assert vernal["lon_deg"] == pytest.approx(0.0, abs=1e-9)
+    assert vernal["lat_deg"] == pytest.approx(0.0, abs=1e-9)
+    solstice = core.coordinate_convert(90.0, 23.4392911,
+                                       "equatorial", "ecliptic")
+    assert solstice["lon_deg"] == pytest.approx(90.0, abs=1e-6)
+    assert solstice["lat_deg"] == pytest.approx(0.0, abs=1e-6)
+    back = core.coordinate_convert(90.0, 0.0, "ecliptic", "equatorial")
+    assert back["lat_deg"] == pytest.approx(23.4392911, abs=1e-6)
+
+
+@pytest.mark.parametrize("src,dst", [("equatorial", "galactic"),
+                                     ("galactic", "ecliptic"),
+                                     ("ecliptic", "equatorial")])
+def test_coord_roundtrip(src, dst):
+    fwd = core.coordinate_convert(123.4, -45.6, src, dst)
+    back = core.coordinate_convert(fwd["lon_deg"], fwd["lat_deg"], dst, src)
+    assert back["lon_deg"] == pytest.approx(123.4, abs=1e-9)
+    assert back["lat_deg"] == pytest.approx(-45.6, abs=1e-9)
+
+
+def test_coord_aliases_and_validation():
+    out = core.coordinate_convert(10.0, 20.0, "ICRS", "gal")
+    assert out["from_frame"] == "equatorial" and out["to_frame"] == "galactic"
+    same = core.coordinate_convert(370.0, 10.0, "equatorial", "equatorial")
+    assert same["lon_deg"] == pytest.approx(10.0)
+    with pytest.raises(ValueError):
+        core.coordinate_convert(0, 0, "horizontal", "galactic")
+    with pytest.raises(ValueError):
+        core.coordinate_convert(0, 91, "equatorial", "galactic")

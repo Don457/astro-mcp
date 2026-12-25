@@ -121,6 +121,52 @@ def redshift_distance(redshift: float, h0: float = 67.4,
     return core.redshift_distance(redshift, h0, omega_m, omega_lambda, w)
 
 
+@mcp.tool()
+def vizier_catalog_search(catalog: str, ra_deg: float, dec_deg: float,
+                          radius_arcmin: float = 10.0, limit: int = 100,
+                          ra_column: str = "RAJ2000",
+                          dec_column: str = "DEJ2000") -> dict[str, Any]:
+    """Cone-search any VizieR catalog table around a sky position.
+
+    Args:
+        catalog: VizieR table identifier, e.g. "I/355/gaiadr3" (Gaia DR3),
+            "II/246/out" (2MASS Point Source Catalog), "V/50/catalog"
+            (Bright Star Catalogue).
+        ra_deg, dec_deg: ICRS position in degrees.
+        radius_arcmin: Search radius in arcminutes (max 300).
+        limit: Maximum rows to return (max 5000).
+        ra_column, dec_column: Position column names in that table;
+            most VizieR tables use RAJ2000/DEJ2000 (the defaults).
+
+    Returns rows with the catalog's own columns; numeric cells are
+    converted to floats. Anonymous TAP, no account needed.
+    """
+    return core.vizier_catalog_search(catalog, ra_deg, dec_deg,
+                                      radius_arcmin, limit,
+                                      ra_column, dec_column)
+
+
+@mcp.tool()
+def coordinate_convert(lon_deg: float, lat_deg: float,
+                       from_frame: str = "equatorial",
+                       to_frame: str = "galactic") -> dict[str, Any]:
+    """Convert a sky position between equatorial, Galactic and ecliptic.
+
+    Args:
+        lon_deg: Longitude in degrees: RA (equatorial), l (Galactic)
+            or ecliptic longitude, depending on from_frame.
+        lat_deg: Latitude in degrees: Dec, b or ecliptic latitude.
+        from_frame: "equatorial" (aliases icrs/fk5), "galactic"
+            or "ecliptic".
+        to_frame: Target frame, same choices.
+
+    J2000 frames, computed locally (no network, no astropy needed).
+    When the target is equatorial, sexagesimal RA/Dec strings are
+    included as ra_hms/dec_dms.
+    """
+    return core.coordinate_convert(lon_deg, lat_deg, from_frame, to_frame)
+
+
 def main() -> None:
     mcp.run()
 

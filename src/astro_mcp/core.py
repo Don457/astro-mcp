@@ -354,3 +354,186 @@ def redshift_distance(redshift: float, h0: float = 67.4,
         "lookback_time_gyr": lookback_gyr,
         "kpc_per_arcsec": angular_mpc * 1000.0 / 206264.80624709636,
     }
+
+
+# --------------------------------------------------------------- VizieR ----
+VIZIER_TAP_SYNC = "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync"
+
+import re as _re
+
+_CATALOG_RE = _re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./+-]*$")
+_COLUMN_RE = _re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def build_vizier_cone_adql(catalog: str, ra_deg: float, dec_deg: float,
+                           radius_deg: float, limit: int = 100,
+                           ra_column: str = "RAJ2000",
+                           dec_column: str = "DEJ2000") -> str:
+    """Build an ADQL cone-search query against a VizieR catalog table.
+
+    ``catalog`` is the VizieR table identifier, e.g. ``"I/355/gaiadr3"``
+    (Gaia DR3), ``"II/246/out"`` (2MASS PSC) or ``"V/50/catalog"``
+    (Bright Star Catalogue). Most VizieR tables name their J2000
+    position columns RAJ2000/DEJ2000; pass ra_column/dec_column when a
+    table uses different names (check the catalog page on VizieR).
+    """
+    catalog = catalog.strip()
+    if not _CATALOG_RE.match(catalog):
+        raise ValueError("catalog must be a VizieR table id like 'I/355/gaiadr3'")
+    for col in (ra_column, dec_column):
+        if not _COLUMN_RE.match(col):
+            raise ValueError(f"invalid column name: {col!r}")
+    if not (0.0 <= ra_deg < 360.0):
+        raise ValueError("ra_deg must be in [0, 360)")
+    if not (-90.0 <= dec_deg <= 90.0):
+        raise ValueError("dec_deg must be in [-90, 90]")
+    if not (0.0 < radius_deg <= 5.0):
+        raise ValueError("radius_deg must be in (0, 5]")
+    limit = max(1, min(int(limit), 5000))
+    return (
+        f'SELECT TOP {limit} * FROM "{catalog}" '
+        f"WHERE CONTAINS(POINT('ICRS', {ra_column}, {dec_column}), "
+        f"CIRCLE('ICRS', {ra_deg:.8f}, {dec_deg:.8f}, {radius_deg:.8f})) = 1"
+    )
+
+
+def vizier_catalog_search(catalog: str, ra_deg: float, dec_deg: float,
+                          radius_arcmin: float = 10.0, limit: int = 100,
+                          ra_column: str = "RAJ2000",
+                          dec_column: str = "DEJ2000") -> dict[str, Any]:
+    """Cone-search any VizieR catalog table around a sky position.
+
+    Returns rows with numeric cells converted to floats; column names
+    are whatever the catalog defines. Anonymous TAP, no account needed.
+    """
+    adql = build_vizier_cone_adql(catalog, ra_deg, dec_deg,
+                                  radius_arcmin / 60.0, limit,
+                                  ra_column, dec_column)
+    rows = _fetch_csv(VIZIER_TAP_SYNC, {
+        "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql,
+    })
+    converted = []
+    for row in rows:
+        out: dict[str, Any] = {}
+        for key, value in row.items():
+            num = _to_float(value)
+            out[key] = num if num is not None else (value or None)
+        converted.append(out)
+    return {"catalog": catalog, "count": len(converted),
+            "rows": converted, "adql": adql}
+
+
+# ----------------------------------------------------------- coordinates ----
+# J2000 equatorial -> Galactic rotation matrix (Hipparcos / ESA 1997,
+# as used by astropy's Galactic frame).
+_EQ_TO_GAL = (
+    (-0.0548755604162154, -0.8734370902348850, -0.4838350155487132),
+    (0.4941094278755837, -0.4448296299600112, 0.7469822444972189),
+    (-0.8676661490190047, -0.1980763734312015, 0.4559837761750669),
+)
+# Mean obliquity of the ecliptic at J2000, degrees.
+_OBLIQUITY_DEG = 23.43929111111111
+
+_FRAME_ALIASES = {
+    "equatorial": "equatorial", "icrs": "equatorial", "fk5": "equatorial",
+    "j2000": "equatorial", "ra_dec": "equatorial",
+    "galactic": "galactic", "gal": "galactic", "lb": "galactic",
+    "ecliptic": "ecliptic", "ecl": "ecliptic",
+}
+
+
+def _lonlat_to_vec(lon_deg: float, lat_deg: float) -> tuple[float, float, float]:
+    lon, lat = math.radians(lon_deg), math.radians(lat_deg)
+    return (math.cos(lat) * math.cos(lon),
+            math.cos(lat) * math.sin(lon),
+            math.sin(lat))
+
+
+def _vec_to_lonlat(vec: tuple[float, float, float]) -> tuple[float, float]:
+    x, y, z = vec
+    norm = math.sqrt(x * x + y * y + z * z)
+    lat = math.degrees(math.asin(max(-1.0, min(1.0, z / norm))))
+    lon = math.degrees(math.atan2(y, x)) % 360.0
+    return lon, lat
+
+
+def _mat_vec(matrix, vec):
+    return tuple(sum(row[i] * vec[i] for i in range(3)) for row in matrix)
+
+
+def _transpose(matrix):
+    return tuple(tuple(matrix[j][i] for j in range(3)) for i in range(3))
+
+
+def _to_equatorial_vec(frame: str, lon_deg: float, lat_deg: float):
+    vec = _lonlat_to_vec(lon_deg, lat_deg)
+    if frame == "equatorial":
+        return vec
+    if frame == "galactic":
+        return _mat_vec(_transpose(_EQ_TO_GAL), vec)
+    eps = math.radians(_OBLIQUITY_DEG)  # ecliptic -> equatorial: Rx(-eps)
+    x, y, z = vec
+    return (x, math.cos(eps) * y - math.sin(eps) * z,
+            math.sin(eps) * y + math.cos(eps) * z)
+
+
+def _from_equatorial_vec(frame: str, vec):
+    if frame == "equatorial":
+        return vec
+    if frame == "galactic":
+        return _mat_vec(_EQ_TO_GAL, vec)
+    eps = math.radians(_OBLIQUITY_DEG)  # equatorial -> ecliptic: Rx(+eps)
+    x, y, z = vec
+    return (x, math.cos(eps) * y + math.sin(eps) * z,
+            -math.sin(eps) * y + math.cos(eps) * z)
+
+
+def _format_hms(ra_deg: float) -> str:
+    total_seconds = (ra_deg % 360.0) / 15.0 * 3600.0
+    h = int(total_seconds // 3600)
+    m = int((total_seconds - 3600 * h) // 60)
+    s = total_seconds - 3600 * h - 60 * m
+    return f"{h:02d}h{m:02d}m{s:05.2f}s"
+
+
+def _format_dms(dec_deg: float) -> str:
+    sign = "-" if dec_deg < 0 else "+"
+    total_arcsec = abs(dec_deg) * 3600.0
+    d = int(total_arcsec // 3600)
+    m = int((total_arcsec - 3600 * d) // 60)
+    s = total_arcsec - 3600 * d - 60 * m
+    return f"{sign}{d:02d}d{m:02d}m{s:04.1f}s"
+
+
+def coordinate_convert(lon_deg: float, lat_deg: float,
+                       from_frame: str = "equatorial",
+                       to_frame: str = "galactic") -> dict[str, Any]:
+    """Convert a sky position between equatorial, Galactic and ecliptic.
+
+    Pure local math (J2000 frames; Galactic via the standard Hipparcos
+    rotation matrix, ecliptic via the J2000 mean obliquity). No astropy
+    needed. Longitude is (RA, l, ecliptic longitude) and latitude is
+    (Dec, b, ecliptic latitude), all in degrees.
+    """
+    src = _FRAME_ALIASES.get(str(from_frame).strip().lower())
+    dst = _FRAME_ALIASES.get(str(to_frame).strip().lower())
+    if src is None or dst is None:
+        raise ValueError(
+            "frames must be one of: equatorial (icrs/fk5), galactic, ecliptic")
+    if not (-90.0 <= lat_deg <= 90.0):
+        raise ValueError("lat_deg must be in [-90, 90]")
+    lon_in = float(lon_deg) % 360.0
+    vec = _from_equatorial_vec(dst, _to_equatorial_vec(src, lon_in, lat_deg))
+    lon_out, lat_out = _vec_to_lonlat(vec)
+    result: dict[str, Any] = {
+        "from_frame": src,
+        "to_frame": dst,
+        "input_lon_deg": lon_in,
+        "input_lat_deg": float(lat_deg),
+        "lon_deg": lon_out,
+        "lat_deg": lat_out,
+    }
+    if dst == "equatorial":
+        result["ra_hms"] = _format_hms(lon_out)
+        result["dec_dms"] = _format_dms(lat_out)
+    return result
