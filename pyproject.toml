@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "astro-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Astronomy data tools for AI agents: Gaia cone search, SIMBAD lookup, catalog cross-matching and Galactic orbit actions via MCP"
 readme = "README.md"
 license = { text = "MIT" }

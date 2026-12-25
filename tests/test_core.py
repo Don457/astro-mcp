@@ -139,3 +139,84 @@ def test_orbit_actions_sun_like():
     assert out["energy_km2_s2"] < 0
     assert 0 <= out["eccentricity"] < 0.5
     assert out["rperi_kpc"] < out["rap_kpc"]
+
+
+# ------------------------------------------------------- gaia source id
+def test_gaia_source_adql():
+    adql = core.build_gaia_source_adql("5853498713190525696")
+    assert "WHERE source_id = 5853498713190525696" in adql
+    assert core.build_gaia_source_adql(123).endswith("source_id = 123")
+    for bad in ("", "abc", "12.5", "-3", "0", "1 OR 1=1"):
+        with pytest.raises(ValueError):
+            core.build_gaia_source_adql(bad)
+
+
+def test_gaia_source_lookup_mocked(monkeypatch):
+    def fake_fetch(url, params, timeout=60.0):
+        assert url == core.ESA_TAP_SYNC
+        assert "source_id = 123" in params["QUERY"]
+        import csv, io
+        return list(csv.DictReader(io.StringIO(GAIA_CSV)))[:1]
+
+    monkeypatch.setattr(core, "_fetch_csv", fake_fetch)
+    out = core.gaia_source_lookup("123")
+    assert out["found"] is True
+    assert out["star"]["source_id"] == "123"
+    assert out["star"]["g_mag"] == pytest.approx(15.4)
+
+
+def test_gaia_source_lookup_not_found(monkeypatch):
+    monkeypatch.setattr(core, "_fetch_csv", lambda *a, **k: [])
+    out = core.gaia_source_lookup(999)
+    assert out["found"] is False and out["star"] is None
+
+
+# ------------------------------------------------------------ cosmology
+def test_redshift_distance_zero():
+    out = core.redshift_distance(0.0)
+    assert out["comoving_los_mpc"] == 0.0
+    assert out["luminosity_distance_mpc"] == 0.0
+    assert out["lookback_time_gyr"] == 0.0
+    assert out["distance_modulus_mag"] is None
+    assert out["omega_k"] == pytest.approx(0.0)
+
+
+def test_redshift_distance_z1_planck_like():
+    # Planck-like cosmology: z=1 -> comoving ~3.4 Gpc, lookback ~7.9 Gyr.
+    out = core.redshift_distance(1.0)
+    assert out["comoving_los_mpc"] == pytest.approx(3400, rel=0.03)
+    assert out["luminosity_distance_mpc"] == pytest.approx(
+        2 * out["comoving_transverse_mpc"], rel=1e-9)
+    assert out["angular_diameter_distance_mpc"] == pytest.approx(
+        out["comoving_transverse_mpc"] / 2, rel=1e-9)
+    assert out["lookback_time_gyr"] == pytest.approx(7.9, rel=0.03)
+    assert out["distance_modulus_mag"] == pytest.approx(44.16, abs=0.1)
+    assert out["kpc_per_arcsec"] == pytest.approx(8.2, rel=0.05)
+
+
+def test_redshift_distance_low_z_hubble_law():
+    # At low z, luminosity distance ~ cz/H0 (within a few per cent).
+    out = core.redshift_distance(0.01, h0=70.0)
+    assert out["luminosity_distance_mpc"] == pytest.approx(
+        299792.458 * 0.01 / 70.0, rel=0.02)
+
+
+def test_redshift_distance_custom_cosmology():
+    eds = core.redshift_distance(1.0, omega_m=1.0, omega_lambda=0.0)
+    lcdm = core.redshift_distance(1.0)
+    # Einstein-de Sitter distances are smaller than LambdaCDM at z=1.
+    assert eds["comoving_los_mpc"] < lcdm["comoving_los_mpc"]
+    assert eds["omega_k"] == pytest.approx(0.0)
+    # Analytic EdS comoving distance: 2 c/H0 (1 - 1/sqrt(1+z)).
+    import math
+    expect = 2 * 299792.458 / 67.4 * (1 - 1 / math.sqrt(2))
+    assert eds["comoving_los_mpc"] == pytest.approx(expect, rel=1e-6)
+
+
+def test_redshift_distance_validation():
+    for kwargs in ({"redshift": -0.1}, {"redshift": 21},
+                   {"redshift": 1, "h0": 0},
+                   {"redshift": 1, "omega_m": 0},
+                   {"redshift": 1, "omega_lambda": -0.5}):
+        with pytest.raises(ValueError):
+            core.redshift_distance(**kwargs)

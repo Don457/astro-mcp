@@ -67,6 +67,21 @@ def build_gaia_cone_adql(ra_deg: float, dec_deg: float, radius_deg: float,
     )
 
 
+def _gaia_star(r: dict[str, str]) -> dict[str, Any]:
+    return {
+        "source_id": r.get("source_id"),
+        "ra_deg": _to_float(r.get("ra")),
+        "dec_deg": _to_float(r.get("dec")),
+        "parallax_mas": _to_float(r.get("parallax")),
+        "parallax_error_mas": _to_float(r.get("parallax_error")),
+        "pmra_mas_yr": _to_float(r.get("pmra")),
+        "pmdec_mas_yr": _to_float(r.get("pmdec")),
+        "g_mag": _to_float(r.get("phot_g_mean_mag")),
+        "bp_rp": _to_float(r.get("bp_rp")),
+        "radial_velocity_km_s": _to_float(r.get("radial_velocity")),
+    }
+
+
 def gaia_cone_search(ra_deg: float, dec_deg: float, radius_arcmin: float = 10.0,
                      max_mag: float | None = None, limit: int = 100) -> dict[str, Any]:
     """Cone-search Gaia DR3 around (ra, dec). Returns rows as dicts."""
@@ -74,21 +89,31 @@ def gaia_cone_search(ra_deg: float, dec_deg: float, radius_arcmin: float = 10.0,
     rows = _fetch_csv(ESA_TAP_SYNC, {
         "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql,
     })
-    stars = []
-    for r in rows:
-        stars.append({
-            "source_id": r.get("source_id"),
-            "ra_deg": _to_float(r.get("ra")),
-            "dec_deg": _to_float(r.get("dec")),
-            "parallax_mas": _to_float(r.get("parallax")),
-            "parallax_error_mas": _to_float(r.get("parallax_error")),
-            "pmra_mas_yr": _to_float(r.get("pmra")),
-            "pmdec_mas_yr": _to_float(r.get("pmdec")),
-            "g_mag": _to_float(r.get("phot_g_mean_mag")),
-            "bp_rp": _to_float(r.get("bp_rp")),
-            "radial_velocity_km_s": _to_float(r.get("radial_velocity")),
-        })
+    stars = [_gaia_star(r) for r in rows]
     return {"count": len(stars), "stars": stars, "adql": adql}
+
+
+def build_gaia_source_adql(source_id: int | str) -> str:
+    """Build an ADQL query for one Gaia DR3 source by source_id.
+
+    Accepts a string because Gaia source_ids exceed the exact-integer
+    range of JSON numbers in many MCP clients.
+    """
+    text = str(source_id).strip()
+    if not text.isdigit() or int(text) <= 0:
+        raise ValueError("source_id must be a positive integer")
+    return (f"SELECT {GAIA_COLUMNS} FROM gaiadr3.gaia_source "
+            f"WHERE source_id = {int(text)}")
+
+
+def gaia_source_lookup(source_id: int | str) -> dict[str, Any]:
+    """Look up one Gaia DR3 source by its source_id."""
+    adql = build_gaia_source_adql(source_id)
+    rows = _fetch_csv(ESA_TAP_SYNC, {
+        "REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql,
+    })
+    star = _gaia_star(rows[0]) if rows else None
+    return {"found": star is not None, "star": star, "adql": adql}
 
 
 # -------------------------------------------------------------- SIMBAD ----
@@ -233,4 +258,99 @@ def orbit_actions(ra_deg: float, dec_deg: float, distance_kpc: float,
         "zmax_kpc": float(orb.zmax(pot=MWPotential2014)),
         "rperi_kpc": float(orb.rperi(pot=MWPotential2014)),
         "rap_kpc": float(orb.rap(pot=MWPotential2014)),
+    }
+
+
+# ------------------------------------------------------------ cosmology ----
+C_KM_S = 299792.458
+
+
+def _adaptive_simpson(f, a: float, b: float, eps: float = 1e-10,
+                      max_depth: int = 20) -> float:
+    """Adaptive Simpson integration of f over [a, b]."""
+    def simpson(fa: float, fb: float, fm: float, lo: float, hi: float) -> float:
+        return (hi - lo) / 6.0 * (fa + 4.0 * fm + fb)
+
+    def recurse(lo: float, hi: float, fa: float, fb: float, fm: float,
+                whole: float, tol: float, depth: int) -> float:
+        mid = 0.5 * (lo + hi)
+        lm, rm = 0.5 * (lo + mid), 0.5 * (mid + hi)
+        flm, frm = f(lm), f(rm)
+        left = simpson(fa, fm, flm, lo, mid)
+        right = simpson(fm, fb, frm, mid, hi)
+        delta = left + right - whole
+        if depth <= 0 or abs(delta) <= 15.0 * tol:
+            return left + right + delta / 15.0
+        return (recurse(lo, mid, fa, fm, flm, left, tol / 2, depth - 1)
+                + recurse(mid, hi, fm, fb, frm, right, tol / 2, depth - 1))
+
+    if a == b:
+        return 0.0
+    fa, fb = f(a), f(b)
+    fm = f(0.5 * (a + b))
+    return recurse(a, b, fa, fb, fm, simpson(fa, fb, fm, a, b), eps, max_depth)
+
+
+def redshift_distance(redshift: float, h0: float = 67.4,
+                      omega_m: float = 0.315,
+                      omega_lambda: float | None = None,
+                      w: float = -1.0) -> dict[str, Any]:
+    """Cosmological distances and lookback time for a redshift.
+
+    Defaults are Planck-like (H0=67.4 km/s/Mpc, Omega_m=0.315, flat).
+    Pass omega_lambda explicitly for a non-flat model; w is the
+    dark-energy equation-of-state parameter. Radiation is neglected,
+    which is negligible for z << 1000.
+    """
+    z = float(redshift)
+    if not (0.0 <= z <= 20.0):
+        raise ValueError("redshift must be in [0, 20]")
+    if h0 <= 0:
+        raise ValueError("h0 must be positive")
+    if not (0.0 < omega_m <= 1.0):
+        raise ValueError("omega_m must be in (0, 1]")
+    ode = (1.0 - omega_m) if omega_lambda is None else float(omega_lambda)
+    if ode < 0:
+        raise ValueError("omega_lambda must be non-negative")
+    omega_k = 1.0 - omega_m - ode
+
+    def e_of_z(zz: float) -> float:
+        return math.sqrt(omega_m * (1 + zz) ** 3
+                         + omega_k * (1 + zz) ** 2
+                         + ode * (1 + zz) ** (3 * (1 + w)))
+
+    hubble_distance_mpc = C_KM_S / h0
+    # 1/H0 in Gyr: (Mpc in km) / (H0 km/s/Mpc) / (seconds per Gyr)
+    hubble_time_gyr = 977.7922216807897 / h0
+    integral = _adaptive_simpson(lambda zz: 1.0 / e_of_z(zz), 0.0, z)
+    line_of_sight_mpc = hubble_distance_mpc * integral
+    if abs(omega_k) < 1e-9:
+        transverse_mpc = line_of_sight_mpc
+    elif omega_k > 0:
+        root = math.sqrt(omega_k)
+        transverse_mpc = (hubble_distance_mpc / root
+                          * math.sinh(root * integral))
+    else:
+        root = math.sqrt(-omega_k)
+        transverse_mpc = (hubble_distance_mpc / root
+                          * math.sin(root * integral))
+    luminosity_mpc = (1 + z) * transverse_mpc
+    angular_mpc = transverse_mpc / (1 + z)
+    lookback_gyr = hubble_time_gyr * _adaptive_simpson(
+        lambda zz: 1.0 / ((1 + zz) * e_of_z(zz)), 0.0, z)
+    return {
+        "redshift": z,
+        "h0_km_s_mpc": h0,
+        "omega_m": omega_m,
+        "omega_lambda": ode,
+        "omega_k": omega_k,
+        "w": w,
+        "comoving_los_mpc": line_of_sight_mpc,
+        "comoving_transverse_mpc": transverse_mpc,
+        "luminosity_distance_mpc": luminosity_mpc,
+        "angular_diameter_distance_mpc": angular_mpc,
+        "distance_modulus_mag": (5 * math.log10(luminosity_mpc) + 25
+                                 if luminosity_mpc > 0 else None),
+        "lookback_time_gyr": lookback_gyr,
+        "kpc_per_arcsec": angular_mpc * 1000.0 / 206264.80624709636,
     }

@@ -86,6 +86,41 @@ def orbit_actions(ra_deg: float, dec_deg: float, distance_kpc: float,
                               pmdec_mas_yr, radial_velocity_km_s)
 
 
+@mcp.tool()
+def gaia_source_lookup(source_id: str) -> dict[str, Any]:
+    """Look up one Gaia DR3 source by its source_id.
+
+    Args:
+        source_id: Gaia DR3 source_id as a string (these 19-digit ids
+            exceed the exact-integer range of JSON numbers, so pass
+            them quoted), e.g. "5853498713190525696".
+
+    Returns found flag plus the star's position, parallax, proper
+    motions, G magnitude, BP-RP colour and radial velocity.
+    """
+    return core.gaia_source_lookup(source_id)
+
+
+@mcp.tool()
+def redshift_distance(redshift: float, h0: float = 67.4,
+                      omega_m: float = 0.315,
+                      omega_lambda: float | None = None,
+                      w: float = -1.0) -> dict[str, Any]:
+    """Convert a redshift to cosmological distances and lookback time.
+
+    Args:
+        redshift: Cosmological redshift z (0 to 20).
+        h0: Hubble constant in km/s/Mpc (default 67.4).
+        omega_m: Matter density parameter (default 0.315).
+        omega_lambda: Dark-energy density; omit for a flat universe.
+        w: Dark-energy equation-of-state parameter (default -1).
+
+    Returns comoving, luminosity and angular-diameter distances in
+    Mpc, distance modulus, lookback time in Gyr and kpc per arcsec.
+    """
+    return core.redshift_distance(redshift, h0, omega_m, omega_lambda, w)
+
+
 def main() -> None:
     mcp.run()
 
