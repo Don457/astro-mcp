@@ -2,31 +2,54 @@
 
 <!-- mcp-name: io.github.Don457/astro-data-mcp -->
 
-> **Give your AI agent real astronomy data: Gaia, SIMBAD and VizieR queries plus Galactic orbit actions — no API keys, no accounts.**
+**Astronomy tools for AI agents • 面向天文科研的 MCP 工具集**
 
-**Astronomy data tools for AI agents** — a [Model Context Protocol](https://modelcontextprotocol.io)
-server that lets any MCP-compatible AI assistant query real astronomical
-catalogs and compute Galactic orbits, in plain language.
+Query Gaia DR3, SIMBAD and VizieR over TAP. Audit catalog associations
+offline and estimate Galactic actions with optional galpy.
 
-## Copy this to your AI to install
+[Install](#install) · [Tools](#tools) · [中文说明](#中文说明)
 
-Paste this into Claude Code, Cursor, Codex or any coding agent:
+## One star, two epochs
 
-```text
-Install the astro-data-mcp MCP server from PyPI and add it to my MCP
-configuration as a stdio server named "astro".
-Steps: pip install astro-data-mcp
-(use "astro-data-mcp[orbit]" if galpy is available), then configure the
-command "astro-data-mcp" with no arguments and no environment variables.
-Verify by listing its tools; there should be 8, including
-gaia_cone_search and simbad_lookup.
+Can a one-arcsecond search miss the right star? In the
+[Astropy space-motion example](https://docs.astropy.org/en/stable/coordinates/apply_space_motion.html)
+TGAS reports a J2015.0 position and 2MASS observed the field on 1998-10-24.
+
+| Same 1″ radius | Result in the seven-source field |
+|---|---|
+| Positions as supplied | No candidate |
+| Propagate TGAS to the 2MASS epoch | One candidate, index 5, 0.2818″ |
+
+[Reproduce the complete field](tests/test_matching.py) · [Matching algorithm](src/astro_data_mcp/matching.py)
+
+```python
+from astro_data_mcp.matching import audit_crossmatch
+
+a = [dict(ra_deg=66.44280212823296, dec_deg=-69.99366255906372,
+          pmra_mas_yr=144.91354358297048, pmdec_mas_yr=5.445648092997134)]
+b = [dict(ra_deg=66.440815, dec_deg=-69.993614)]  # one-row excerpt, index 0
+print(audit_crossmatch(a, b)["counts"])
+result = audit_crossmatch(a, b, epoch_a=2015., epoch_b=1998.810406173287,
+                          target_epoch=1998.810406173287)
+print(result["decisions"][0])
 ```
 
-Ask your agent things like:
+**Choose a policy.** Use `catalog_crossmatch` for priority-ordered greedy
+assignment. Use `audit_crossmatch` to leave conflicts unresolved. A pair is
+`unique` only when both endpoints have exactly one neighbour inside the radius.
+Multiple neighbours or shared counterparts yield `ambiguous`. No neighbours
+yields `unmatched`. Indices start at zero. Candidate display is capped by
+`max_candidates` (default 3) after counting every edge. Check `truncated`
+and `competing_a` before interpreting results.
 
-> "Find the 20 brightest Gaia stars within 10 arcminutes of M31."
-> "Look up NGC 6397 in SIMBAD and compute its orbit actions."
-> "Cross-match these two star lists within 1 arcsecond."
+Use ICRS degrees and Julian years on one time scale. Supply all three epochs or
+none. Per-row `ref_epoch` overrides the catalog default. Propagation requires
+both proper motions in mas/yr, including cos(dec) in pmra. The tangent velocity
+times elapsed years is added to the unit direction and normalized.
+Perspective acceleration, observer parallax and uncertainties are ignored.
+Displacements over one degree are rejected. Geometric uniqueness does not
+establish identity. For large catalogs use overlapping sky tiles with motion
+and radius margins and resolve boundary conflicts globally.
 
 ## Tools
 
@@ -34,6 +57,7 @@ Ask your agent things like:
 |---|---|---|
 | `gaia_cone_search` | Cone-search stars around a sky position: positions, parallaxes, proper motions, G magnitude, BP−RP colour, radial velocities | Gaia DR3 (ESA TAP, anonymous) |
 | `simbad_lookup` | Resolve an object name (`M31`, `NGC 6397`, `HD 12345`) to coordinates, type, spectral type, radial velocity, parallax | SIMBAD (CDS TAP) |
+| `audit_crossmatch` | Epoch correction, conflict flags and pre/post separations | offline |
 | `catalog_crossmatch` | Nearest-neighbour cross-match of two catalogs by position, with separations | local computation |
 | `orbit_actions` | Galactic orbit actions (Jr, Lz, Jz), energy, eccentricity, pericentre/apocentre for one star | [galpy](https://github.com/jobovy/galpy) `MWPotential2014` (optional) |
 | `gaia_source_lookup` | Look up one Gaia DR3 source by `source_id` (pass it as a string; the 19-digit ids overflow JSON numbers) | Gaia DR3 (ESA TAP, anonymous) |
@@ -46,17 +70,16 @@ anonymous TAP services.
 
 ## Install
 
-```bash
-pip install astro-data-mcp            # core tools
-pip install "astro-data-mcp[orbit]"  # + orbit_actions
-```
-
-From source:
+Use a clean Python 3.10+ environment. For unmerged changes, check out the PR branch before installing.
 
 ```bash
 git clone https://github.com/Don457/astro-mcp.git
 cd astro-mcp
-pip install -e ".[orbit,dev]"
+python -m pip install -e .
+python -m unittest discover -s tests -p test_matching.py
+# Optional orbit tools and full test suite
+python -m pip install -e ".[orbit,dev]"
+python -m pytest tests -q
 ```
 
 ## Use with an MCP client
@@ -136,8 +159,8 @@ boundary is inclusive, and matching works across the RA 0/360 wrap
 and near the poles.
 
 **`orbit_actions` says galpy is not installed.**
-It is an optional extra: `pip install "astro-data-mcp[orbit]"`. The
-other seven tools need no extra dependencies.
+It is an optional extra: `python -m pip install -e ".[orbit]"`. The
+other eight tools need no extra dependencies.
 
 **Can I query a catalog that is not Gaia/SIMBAD?**
 Yes — `vizier_catalog_search` cone-searches any VizieR table by its
@@ -161,12 +184,13 @@ MIT — see [LICENSE](LICENSE).
 **astro-data-mcp** 是一个给 AI 智能体用的天文数据工具（MCP 服务器），
 让支持 MCP 的 AI 助手能用自然语言查询真实天文星表、计算银河系轨道。
 
-八个工具：
+九个工具：
 
 - `gaia_cone_search`：在天球某位置周围锥形搜索 Gaia DR3 恒星，
   返回位置、视差、自行、G 星等、BP−RP 颜色、径向速度（ESA 公开 TAP，免账号免密钥）。
 - `simbad_lookup`：按名字查天体（如 `M31`、`NGC 6397`），
   返回坐标、类型、光谱型、径向速度、视差（SIMBAD）。
+- `audit_crossmatch`：按自行传播至共同历元，标记一对多和多对一冲突，保留改正前后角距。缺失自行时拒绝跨历元推算。
 - `catalog_crossmatch`：两个星表按位置交叉匹配（最近邻），返回匹配对与角距。
 - `orbit_actions`：给一颗星算银河系轨道作用量（Jr、Lz、Jz）、能量、
   偏心率、近心/远心距（基于 galpy 的 MWPotential2014，可选依赖）。
@@ -184,8 +208,10 @@ MIT — see [LICENSE](LICENSE).
 安装：
 
 ```bash
-pip install astro-data-mcp            # 核心工具
-pip install "astro-data-mcp[orbit]"  # 加上轨道计算
+git clone https://github.com/Don457/astro-mcp.git
+cd astro-mcp
+python -m pip install -e .            # 核心工具
+python -m pip install -e ".[orbit]"  # 加上轨道计算
 ```
 
 在 MCP 客户端（如 Claude Desktop、Cursor）的配置里加入：
@@ -219,4 +245,4 @@ pip install "astro-data-mcp[orbit]"  # 加上轨道计算
   `catalog_a` 排好序（如按亮度）。半径边界含等号，RA 0/360
   环绕和极区附近都能正确匹配。
 - `orbit_actions` 需要可选依赖：
-  `pip install "astro-data-mcp[orbit]"`，其余七个工具不需要。
+  `python -m pip install -e ".[orbit]"`，其余八个工具不需要。

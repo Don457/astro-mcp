@@ -12,6 +12,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from . import core
+from .matching import audit_crossmatch as _audit
 
 mcp = FastMCP("astro-data-mcp")
 
@@ -63,6 +64,24 @@ def catalog_crossmatch(catalog_a: list[dict[str, Any]],
     Each catalog_b entry is matched at most once.
     """
     return core.catalog_crossmatch(catalog_a, catalog_b, radius_arcsec)
+
+
+@mcp.tool()
+def audit_crossmatch(catalog_a: list[dict[str, Any]], catalog_b: list[dict[str, Any]],
+                     radius_arcsec: float = 1.0, epoch_a: float | None = None,
+                     epoch_b: float | None = None, target_epoch: float | None = None,
+                     max_candidates: int = 3) -> dict[str, Any]:
+    """Audit isolated and competing ICRS matches without assigning contested stars.
+
+    Supply ra_deg and dec_deg in each row. For epoch correction give all three
+    Julian years. Per-row ref_epoch overrides the catalog year. Moving rows
+    require pmra_mas_yr (including cos Dec) and pmdec_mas_yr. Omit all years
+    only for aligned data without ref_epoch. Returns zero-based row indices,
+    raw and propagated separations, counts and ambiguity flags. max_candidates
+    (1-20) limits output per A row only. Unique is geometric, not confirmation.
+    """
+    return _audit(catalog_a, catalog_b, radius_arcsec, epoch_a, epoch_b,
+                  target_epoch, max_candidates)
 
 
 @mcp.tool()
