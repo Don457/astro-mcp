@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "description": "Gaia, SIMBAD and VizieR queries plus Galactic orbit actions for AI agents. No API keys.",
+  "name": "io.github.Don457/astro-data-mcp",
+  "packages": [
+    {
+      "identifier": "astro-data-mcp",
+      "registryType": "pypi",
+      "transport": {
+        "type": "stdio"
+      },
+      "version": "0.3.0",
+      "runtimeHint": "uvx"
+    }
+  ],
+  "repository": {
+    "source": "github",
+    "url": "https://github.com/Don457/astro-mcp"
+  },
+  "title": "astro-data-mcp",
+  "version": "0.3.0",
+  "websiteUrl": "https://github.com/Don457/astro-mcp"
+}

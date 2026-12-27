@@ -1,7 +1,7 @@
 """The MCP server must register exactly the eight documented tools."""
 import asyncio
 
-from astro_mcp.server import mcp
+from astro_data_mcp.server import mcp
 
 
 def test_tools_registered():

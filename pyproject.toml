@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "astro-mcp"
+name = "astro-data-mcp"
 version = "0.3.0"
 description = "Astronomy data tools for AI agents: Gaia and VizieR cone search, SIMBAD lookup, catalog cross-matching, coordinate conversion and Galactic orbit actions via MCP"
 readme = "README.md"
@@ -23,11 +23,11 @@ orbit = ["galpy>=1.8", "astropy>=5.0"]
 dev = ["pytest>=7.0"]
 
 [project.scripts]
-astro-mcp = "astro_mcp.server:main"
+astro-data-mcp = "astro_data_mcp.server:main"
 
 [project.urls]
 Homepage = "https://github.com/Don457/astro-mcp"
 Issues = "https://github.com/Don457/astro-mcp/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/astro_mcp"]
+packages = ["src/astro_data_mcp"]

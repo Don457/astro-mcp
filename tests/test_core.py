@@ -1,7 +1,7 @@
-"""Tests for astro_mcp.core. Network is mocked; no live queries."""
+"""Tests for astro_data_mcp.core. Network is mocked; no live queries."""
 import pytest
 
-from astro_mcp import core
+from astro_data_mcp import core
 
 
 # ------------------------------------------------------------ ADQL build

@@ -1,8 +1,8 @@
-"""Runnable demo for astro-mcp (Gaia/SIMBAD parts need network).
+"""Runnable demo for astro-data-mcp (Gaia/SIMBAD parts need network).
 
     python examples/demo.py
 """
-from astro_mcp.core import catalog_crossmatch, gaia_cone_search, simbad_lookup
+from astro_data_mcp.core import catalog_crossmatch, gaia_cone_search, simbad_lookup
 
 
 def main() -> None:
