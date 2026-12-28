@@ -213,3 +213,39 @@ def test_version_matches_pyproject():
                          pyproject.read_text(encoding="utf-8"), re.M).group(1)
     assert astro_data_mcp.__version__ == declared
     assert declared in core.USER_AGENT
+
+
+# ------------------------------------------- cone input types / SIMBAD axis
+@pytest.mark.parametrize("ra,dec,radius", [(True, 0.0, 0.1), (0.0, False, 0.1),
+                                           (0.0, 0.0, True), (None, 0.0, 0.1),
+                                           (0.0, 0.0, None)])
+def test_cone_rejects_bool_and_none(ra, dec, radius):
+    # bool is an int subclass: True used to pass as 1 degree silently.
+    with pytest.raises(ValueError):
+        core.build_gaia_cone_adql(ra, dec, radius)
+    with pytest.raises(ValueError):
+        core.build_vizier_cone_adql("II/246/out", ra, dec, radius)
+
+
+def test_vizier_rejects_non_string_catalog_and_columns():
+    with pytest.raises(ValueError):
+        core.build_vizier_cone_adql(None, 0, 0, 1.0)
+    with pytest.raises(ValueError):
+        core.build_vizier_cone_adql("II/246/out", 0, 0, 1.0, ra_column=None)
+
+
+def test_simbad_name_type_and_del_character():
+    with pytest.raises(ValueError):
+        core.build_simbad_adql(None)
+    with pytest.raises(ValueError):
+        core.build_simbad_adql("M31\x7f")
+
+
+def test_simbad_lookup_returns_major_axis(monkeypatch):
+    rows = [{"main_id": "M  31", "ra": "10.68", "dec": "41.27",
+             "otype": "G", "sp_type": "", "rvz_radvel": "-300.0",
+             "plx_value": "", "galdim_majaxis": "190.0"}]
+    monkeypatch.setattr(core, "_fetch_csv", lambda *a, **k: rows)
+    obj = core.simbad_lookup("M31")["objects"][0]
+    assert obj["major_axis_arcmin"] == pytest.approx(190.0)
+    assert obj["parallax_mas"] is None

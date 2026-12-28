@@ -61,6 +61,25 @@ def _require_finite(name: str, value: Any) -> float:
 
 
 # ---------------------------------------------------------------- Gaia ----
+def _validate_cone(ra_deg, dec_deg, radius_deg):
+    """Validate cone-search geometry, returning floats.
+
+    Plain range comparisons silently accept bools (True == 1 degree)
+    and raise TypeError for None; route through _require_finite so
+    every bad input is a ValueError with the field named.
+    """
+    ra = _require_finite("ra_deg", ra_deg)
+    dec = _require_finite("dec_deg", dec_deg)
+    radius = _require_finite("radius_deg", radius_deg)
+    if not (0.0 <= ra < 360.0):
+        raise ValueError("ra_deg must be in [0, 360)")
+    if not (-90.0 <= dec <= 90.0):
+        raise ValueError("dec_deg must be in [-90, 90]")
+    if not (0.0 < radius <= 5.0):
+        raise ValueError("radius_deg must be in (0, 5]")
+    return ra, dec, radius
+
+
 GAIA_COLUMNS = (
     "source_id, ra, dec, parallax, parallax_error, pmra, pmdec, "
     "phot_g_mean_mag, bp_rp, radial_velocity"
@@ -70,12 +89,7 @@ GAIA_COLUMNS = (
 def build_gaia_cone_adql(ra_deg: float, dec_deg: float, radius_deg: float,
                          max_mag: float | None = None, limit: int = 100) -> str:
     """Build an ADQL cone-search query against Gaia DR3."""
-    if not (0.0 <= ra_deg < 360.0):
-        raise ValueError("ra_deg must be in [0, 360)")
-    if not (-90.0 <= dec_deg <= 90.0):
-        raise ValueError("dec_deg must be in [-90, 90]")
-    if not (0.0 < radius_deg <= 5.0):
-        raise ValueError("radius_deg must be in (0, 5]")
+    ra_deg, dec_deg, radius_deg = _validate_cone(ra_deg, dec_deg, radius_deg)
     limit = max(1, min(int(limit), 5000))
     where = [
         "CONTAINS(POINT('ICRS', ra, dec), "
@@ -142,10 +156,12 @@ def gaia_source_lookup(source_id: int | str) -> dict[str, Any]:
 
 # -------------------------------------------------------------- SIMBAD ----
 def build_simbad_adql(name: str) -> str:
+    if not isinstance(name, str):
+        raise ValueError("name must be a string")
     safe = name.replace("'", "''").strip()
     if not safe:
         raise ValueError("name must not be empty")
-    if any(ord(ch) < 32 for ch in safe):
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in safe):
         raise ValueError("name must not contain control characters")
     return (
         "SELECT TOP 5 main_id, ra, dec, otype, sp_type, rvz_radvel, "
@@ -169,6 +185,8 @@ def simbad_lookup(name: str) -> dict[str, Any]:
         "spectral_type": r.get("sp_type") or None,
         "radial_velocity_km_s": _to_float(r.get("rvz_radvel")),
         "parallax_mas": _to_float(r.get("plx_value")),
+        # Selected in the ADQL but previously dropped on the floor.
+        "major_axis_arcmin": _to_float(r.get("galdim_majaxis")),
     } for r in rows]
     return {"query": name, "count": len(objects), "objects": objects}
 
@@ -430,18 +448,13 @@ def build_vizier_cone_adql(catalog: str, ra_deg: float, dec_deg: float,
     position columns RAJ2000/DEJ2000; pass ra_column/dec_column when a
     table uses different names (check the catalog page on VizieR).
     """
-    catalog = catalog.strip()
-    if not _CATALOG_RE.match(catalog):
+    if not isinstance(catalog, str) or not _CATALOG_RE.match(catalog.strip()):
         raise ValueError("catalog must be a VizieR table id like 'I/355/gaiadr3'")
+    catalog = catalog.strip()
     for col in (ra_column, dec_column):
-        if not _COLUMN_RE.match(col):
+        if not isinstance(col, str) or not _COLUMN_RE.match(col):
             raise ValueError(f"invalid column name: {col!r}")
-    if not (0.0 <= ra_deg < 360.0):
-        raise ValueError("ra_deg must be in [0, 360)")
-    if not (-90.0 <= dec_deg <= 90.0):
-        raise ValueError("dec_deg must be in [-90, 90]")
-    if not (0.0 < radius_deg <= 5.0):
-        raise ValueError("radius_deg must be in (0, 5]")
+    ra_deg, dec_deg, radius_deg = _validate_cone(ra_deg, dec_deg, radius_deg)
     limit = max(1, min(int(limit), 5000))
     return (
         f'SELECT TOP {limit} * FROM "{catalog}" '

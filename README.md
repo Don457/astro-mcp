@@ -56,7 +56,7 @@ and radius margins and resolve boundary conflicts globally.
 | Tool | What it does | Data source |
 |---|---|---|
 | `gaia_cone_search` | Cone-search stars around a sky position: positions, parallaxes, proper motions, G magnitude, BP−RP colour, radial velocities | Gaia DR3 (ESA TAP, anonymous) |
-| `simbad_lookup` | Resolve an object name (`M31`, `NGC 6397`, `HD 12345`) to coordinates, type, spectral type, radial velocity, parallax | SIMBAD (CDS TAP) |
+| `simbad_lookup` | Resolve an object name (`M31`, `NGC 6397`, `HD 12345`) to coordinates, type, spectral type, radial velocity, parallax, major axis | SIMBAD (CDS TAP) |
 | `audit_crossmatch` | Epoch correction, conflict flags and pre/post separations | offline |
 | `catalog_crossmatch` | Nearest-neighbour cross-match of two catalogs by position, with separations | local computation |
 | `orbit_actions` | Galactic orbit actions (Jr, Lz, Jz), energy, eccentricity, pericentre/apocentre for one star | [galpy](https://github.com/jobovy/galpy) `MWPotential2014` (optional) |
@@ -189,7 +189,7 @@ MIT — see [LICENSE](LICENSE).
 - `gaia_cone_search`：在天球某位置周围锥形搜索 Gaia DR3 恒星，
   返回位置、视差、自行、G 星等、BP−RP 颜色、径向速度（ESA 公开 TAP，免账号免密钥）。
 - `simbad_lookup`：按名字查天体（如 `M31`、`NGC 6397`），
-  返回坐标、类型、光谱型、径向速度、视差（SIMBAD）。
+  返回坐标、类型、光谱型、径向速度、视差、长轴（SIMBAD）。
 - `audit_crossmatch`：按自行传播至共同历元，标记一对多和多对一冲突，保留改正前后角距。缺失自行时拒绝跨历元推算。
 - `catalog_crossmatch`：两个星表按位置交叉匹配（最近邻），返回匹配对与角距。
 - `orbit_actions`：给一颗星算银河系轨道作用量（Jr、Lz、Jz）、能量、
